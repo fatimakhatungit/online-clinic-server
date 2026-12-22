@@ -1,5 +1,5 @@
 {
-  "name": "medicare-connect-server",
+  "name": "online-clinic-server",
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
@@ -9,16 +9,17 @@
 },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/khadijakhatun79/medicare-connect-server.git"
+    "url": "git+https://github.com/fatimakhatungit/online-clinic-server.git"
+                 
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
   "bugs": {
-    "url": "https://github.com/khadijakhatun79/medicare-connect-server/issues"
+    "url": "https://github.com/fatimakhatungit/online-clinic-server/issues"
   },
-  "homepage": "https://github.com/khadijakhatun79/medicare-connect-server#readme",
+  "homepage": "https://github.com/fatimakhatungit/online-clinic-server#readme",
   "dependencies": {
     "bcrypt": "^6.0.0",
     "cookie-parser": "^1.4.7",

@@ -31,6 +31,14 @@ app.get("/health", (req, res) => {
 });
 
 // Start server
-app.listen(port, () => {
-  console.log(`Online Clinic Server running on port ${port}`);
-});
+const { connectDB } = require("./src/config/db");
+
+const startServer = async () => {
+  await connectDB();
+
+  app.listen(port, () => {
+    console.log(`Online Clinic Server running on port ${port}`);
+  });
+};
+
+startServer();
