@@ -1,7 +1,14 @@
+
 const express = require("express");
 const cors = require("cors");
 const cookieParser = require("cookie-parser");
 require("dotenv").config();
+
+const verifyToken = require("./src/middlewares/verifyToken");
+const verifyRole = require("./src/middlewares/verifyRole");
+const adminRoutes = require("./src/routes/admin.routes");
+const { connectDB } = require("./src/config/db");
+const authRoutes = require("./src/routes/auth.routes");
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -17,6 +24,10 @@ app.use(
 app.use(express.json());
 app.use(cookieParser());
 
+// Admin Routes
+app.use("/admin", adminRoutes);
+app.use("/auth", authRoutes); 
+
 // Root route
 app.get("/", (req, res) => {
   res.send("Online Clinic Server is Running!");
@@ -30,9 +41,29 @@ app.get("/health", (req, res) => {
   });
 });
 
-// Start server
-const { connectDB } = require("./src/config/db");
+// Private route
+app.get("/private", verifyToken, (req, res) => {
+  res.send({
+    success: true,
+    message: "Private API accessed successfully",
+    user: req.user,
+  });
+});
 
+// Admin test route
+app.get(
+  "/admin",
+  verifyToken,
+  verifyRole("admin"),
+  (req, res) => {
+    res.send({
+      success: true,
+      message: "Welcome Admin!",
+    });
+  }
+);
+
+// Start server
 const startServer = async () => {
   await connectDB();
 

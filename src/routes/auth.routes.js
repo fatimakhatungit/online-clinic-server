@@ -1,0 +1,160 @@
+
+const express = require("express");
+const bcrypt = require("bcrypt");
+const { getDB } = require("../config/db");
+const jwt = require("jsonwebtoken");
+
+const router = express.Router();
+
+// User Registration
+router.post("/register", async (req, res, next) => {
+  try {
+    const { name, email, password, role } = req.body;
+
+    if (!name || !email || !password || !role) {
+      return res.status(400).send({
+        success: false,
+        message: "All fields are required",
+      });
+    }
+
+    if (!["patient", "doctor"].includes(role)) {
+      return res.status(400).send({
+        success: false,
+        message: "Invalid role",
+      });
+    }
+
+    if (password.length < 8) {
+      return res.status(400).send({
+        success: false,
+        message: "Password must be at least 8 characters",
+      });
+    }
+
+    const db = getDB();
+    const usersCollection = db.collection("users");
+
+    const existingUser = await usersCollection.findOne({ email });
+
+    if (existingUser) {
+      return res.status(409).send({
+        success: false,
+        message: "Email already registered",
+      });
+    }
+
+    const hashedPassword = await bcrypt.hash(password, 10);
+
+    const newUser = {
+      name,
+      email,
+      password: hashedPassword,
+      role,
+      status: "active",
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+
+    const result = await usersCollection.insertOne(newUser);
+
+    res.status(201).send({
+      success: true,
+      message: "Registration successful",
+      userId: result.insertedId,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+module.exports = router;
+
+
+// User Login
+router.post("/login", async (req, res, next) => {
+  try {
+    const { email, password } = req.body;
+
+    if (!email || !password) {
+      return res.status(400).send({
+        success: false,
+        message: "Email and password are required",
+      });
+    }
+
+    const db = getDB();
+
+    const user = await db.collection("users").findOne({ email });
+
+    if (!user) {
+      return res.status(401).send({
+        success: false,
+        message: "Invalid email or password",
+      });
+    }
+
+    if (user.status !== "active") {
+      return res.status(403).send({
+        success: false,
+        message: "Your account is blocked or inactive",
+      });
+    }
+
+    const isPasswordMatched = await bcrypt.compare(
+      password,
+      user.password
+    );
+
+    if (!isPasswordMatched) {
+      return res.status(401).send({
+        success: false,
+        message: "Invalid email or password",
+      });
+    }
+
+    const token = jwt.sign(
+      { email: user.email },
+      process.env.JWT_SECRET,
+      { expiresIn: "1d" }
+    );
+
+    res.cookie("token", token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+      maxAge: 24 * 60 * 60 * 1000,
+    });
+
+    res.send({
+      success: true,
+      message: "Login successful",
+      user: {
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+
+// User Logout
+router.post("/logout", (req, res) => {
+  res.clearCookie("token", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+  });
+
+  res.send({
+    success: true,
+    message: "Logout successful",
+  });
+});
+
+
+module.exports = router;
+
