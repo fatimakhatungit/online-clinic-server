@@ -20,6 +20,18 @@ const connectDB = async () => {
 
     await db.command({ ping: 1 });
 
+    await db.collection("appointments").createIndex(
+  {
+    doctorId: 1,
+    appointmentDate: 1,
+    appointmentTime: 1,
+  },
+  {
+    unique: true,
+    name: "unique_doctor_appointment_slot",
+  }
+);
+
     console.log("MongoDB Connected Successfully!");
 
     return db;

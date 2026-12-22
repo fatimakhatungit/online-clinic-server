@@ -5,6 +5,11 @@ const { getDB } = require("../config/db");
 const jwt = require("jsonwebtoken");
 
 const router = express.Router();
+const { OAuth2Client } = require("google-auth-library");
+
+const googleClient = new OAuth2Client(
+  process.env.GOOGLE_CLIENT_ID
+);
 
 // User Registration
 router.post("/register", async (req, res, next) => {
@@ -69,6 +74,8 @@ router.post("/register", async (req, res, next) => {
 });
 
 module.exports = router;
+
+
 
 
 // User Login
@@ -154,6 +161,99 @@ router.post("/logout", (req, res) => {
     message: "Logout successful",
   });
 });
+
+
+
+// Google Login
+router.post("/google", async (req, res, next) => {
+  try {
+    const { credential } = req.body;
+
+    if (!credential) {
+      return res.status(400).send({
+        success: false,
+        message: "Google credential is required",
+      });
+    }
+
+    // Verify Google ID Token
+    const ticket = await googleClient.verifyIdToken({
+      idToken: credential,
+      audience: process.env.GOOGLE_CLIENT_ID,
+    });
+
+    const payload = ticket.getPayload();
+
+    if (!payload || !payload.email || !payload.email_verified) {
+      return res.status(401).send({
+        success: false,
+        message: "Invalid Google account",
+      });
+    }
+
+    const db = getDB();
+    const usersCollection = db.collection("users");
+
+    let user = await usersCollection.findOne({
+      email: payload.email.toLowerCase(),
+    });
+
+    // Create new user if not registered
+    if (!user) {
+      const newUser = {
+        name: payload.name || "Google User",
+        email: payload.email.toLowerCase(),
+        googleId: payload.sub,
+        authProvider: "google",
+        role: "patient",
+        status: "active",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+
+      const result = await usersCollection.insertOne(newUser);
+
+      user = {
+        _id: result.insertedId,
+        ...newUser,
+      };
+    }
+
+    if (user.status !== "active") {
+      return res.status(403).send({
+        success: false,
+        message: "Your account is blocked or inactive",
+      });
+    }
+
+    // Create JWT
+    const token = jwt.sign(
+      { email: user.email },
+      process.env.JWT_SECRET,
+      { expiresIn: "1d" }
+    );
+
+    res.cookie("token", token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+      maxAge: 24 * 60 * 60 * 1000,
+    });
+
+    res.send({
+      success: true,
+      message: "Google login successful",
+      user: {
+        name: user.name,
+        email: user.email,
+        role: user.role,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
 
 
 module.exports = router;
