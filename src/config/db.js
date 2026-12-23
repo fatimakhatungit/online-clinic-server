@@ -32,6 +32,15 @@ const connectDB = async () => {
   }
 );
 
+await db.collection("doctors").createIndex(
+  { email: 1 },
+  { unique: true, name: "unique_doctor_email" }
+);
+await db.collection("users").createIndex(
+  { email: 1 },
+  { unique: true, name: "unique_user_email" }
+);
+
     console.log("MongoDB Connected Successfully!");
 
     return db;

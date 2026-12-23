@@ -61,13 +61,21 @@ router.get("/:id", async (req, res, next) => {
 });
 
 // Create doctor profile (Admin only)
+// Create doctor profile (Admin only)
 router.post(
   "/",
   verifyToken,
   verifyRole("admin"),
   async (req, res, next) => {
     try {
-      const { name, email, specialization, qualification, experience, fee } = req.body;
+      const {
+        name,
+        email,
+        specialization,
+        qualification,
+        experience,
+        fee,
+      } = req.body;
 
       if (!name || !email || !specialization || !qualification) {
         return res.status(400).send({
@@ -76,15 +84,57 @@ router.post(
         });
       }
 
+      const normalizedEmail = email.trim().toLowerCase();
+      const normalizedName = name.trim();
+
+      if (
+        !Number.isFinite(Number(experience)) ||
+        Number(experience) < 0 ||
+        !Number.isFinite(Number(fee)) ||
+        Number(fee) < 0
+      ) {
+        return res.status(400).send({
+          success: false,
+          message: "Experience and fee must be valid non-negative numbers",
+        });
+      }
+
       const db = getDB();
 
+      // Find existing Doctor User Account
+      const user = await db.collection("users").findOne({
+        email: normalizedEmail,
+        role: "doctor",
+        status: "active",
+      });
+
+      if (!user) {
+        return res.status(404).send({
+          success: false,
+          message: "Active doctor user account not found",
+        });
+      }
+
+      // Check existing Doctor Profile
+      const existingDoctor = await db.collection("doctors").findOne({
+        email: normalizedEmail,
+      });
+
+      if (existingDoctor) {
+        return res.status(409).send({
+          success: false,
+          message: "Doctor profile already exists",
+        });
+      }
+
       const doctor = {
-        name,
-        email: email.toLowerCase(),
-        specialization,
-        qualification,
-        experience: Number(experience) || 0,
-        fee: Number(fee) || 0,
+        userId: user._id,
+        name: normalizedName,
+        email: normalizedEmail,
+        specialization: specialization.trim(),
+        qualification: qualification.trim(),
+        experience: Number(experience),
+        fee: Number(fee),
         status: "active",
         createdAt: new Date(),
         updatedAt: new Date(),
@@ -94,8 +144,9 @@ router.post(
 
       res.status(201).send({
         success: true,
-        message: "Doctor created successfully",
+        message: "Doctor profile created and linked successfully",
         doctorId: result.insertedId,
+        userId: user._id,
       });
     } catch (error) {
       next(error);

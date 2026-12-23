@@ -30,13 +30,23 @@ router.post(
         });
       }
 
-      const selectedDate = new Date(`${appointmentDate}T00:00:00+06:00`);
+     const datePattern = /^\d{4}-\d{2}-\d{2}$/;
 
-      if (
-        Number.isNaN(selectedDate.getTime()) ||
-        selectedDate.toISOString().slice(0, 10) !== appointmentDate ||
-        selectedDate <= new Date()
-      ) {
+const selectedDate = new Date(`${appointmentDate}T00:00:00Z`);
+
+const todayInDhaka = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Dhaka",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+}).format(new Date());
+
+if (
+  !datePattern.test(appointmentDate) ||
+  Number.isNaN(selectedDate.getTime()) ||
+  selectedDate.toISOString().slice(0, 10) !== appointmentDate ||
+  appointmentDate <= todayInDhaka
+) {
         return res.status(400).send({
           success: false,
           message: "Please select a valid future date",
@@ -110,6 +120,7 @@ router.post(
 
 
 // Get appointments for logged-in doctor
+// Doctor: Get Own Appointments with Search, Filter and Pagination
 router.get(
   "/doctor-appointments",
   verifyToken,
@@ -130,14 +141,78 @@ router.get(
         });
       }
 
-      const appointments = await db.collection("appointments")
-        .find({ doctorId: doctor._id })
-        .sort({ appointmentDate: 1, appointmentTime: 1 })
-        .toArray();
+      const page = Math.max(1, parseInt(req.query.page) || 1);
+      const limit = Math.min(
+        50,
+        Math.max(1, parseInt(req.query.limit) || 10)
+      );
+
+      const skip = (page - 1) * limit;
+
+      const query = {
+        doctorId: doctor._id,
+      };
+
+      // Filter by appointment status
+      if (req.query.status) {
+        const allowedStatuses = [
+          "pending",
+          "confirmed",
+          "cancelled",
+          "completed",
+        ];
+
+        if (!allowedStatuses.includes(req.query.status)) {
+          return res.status(400).send({
+            success: false,
+            message: "Invalid appointment status",
+          });
+        }
+
+        query.status = req.query.status;
+      }
+
+      // Filter by appointment date
+      if (req.query.date) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(req.query.date)) {
+          return res.status(400).send({
+            success: false,
+            message: "Invalid date format. Use YYYY-MM-DD",
+          });
+        }
+
+        query.appointmentDate = req.query.date;
+      }
+
+      // Search by patient email
+      if (req.query.search) {
+        query.patientEmail = {
+          $regex: req.query.search.trim(),
+          $options: "i",
+        };
+      }
+
+      const [appointments, totalAppointments] = await Promise.all([
+        db.collection("appointments")
+          .find(query)
+          .project({ paymentIntentId: 0 })
+          .sort({ appointmentDate: 1, appointmentTime: 1 })
+          .skip(skip)
+          .limit(limit)
+          .toArray(),
+
+        db.collection("appointments").countDocuments(query),
+      ]);
 
       res.send({
         success: true,
         appointments,
+        pagination: {
+          currentPage: page,
+          totalPages: Math.ceil(totalAppointments / limit),
+          totalAppointments,
+          limit,
+        },
       });
     } catch (error) {
       next(error);
@@ -169,6 +244,10 @@ router.patch(
         });
       }
 
+      // Determine the expected current status
+      const currentStatus =
+        status === "completed" ? "confirmed" : "pending";
+
       const db = getDB();
 
       const doctor = await db.collection("doctors").findOne({
@@ -183,30 +262,15 @@ router.patch(
         });
       }
 
-      // Doctor can confirm only paid appointments
-      if (status === "confirmed") {
-        const appointment = await db.collection("appointments").findOne({
-          _id: new ObjectId(id),
-          doctorId: doctor._id,
-          status: "pending",
-          paymentStatus: "paid",
-        });
-
-        if (!appointment) {
-          return res.status(400).send({
-            success: false,
-            message: "Only paid appointments can be confirmed",
-          });
-        }
-      }
-
-      // Update appointment status
+      // Doctor can update only their own appointments
       const result = await db.collection("appointments").updateOne(
         {
           _id: new ObjectId(id),
           doctorId: doctor._id,
-          status: "pending",
-          ...(status === "confirmed" ? { paymentStatus: "paid" } : {}),
+          status: currentStatus,
+          ...(["confirmed", "completed"].includes(status)
+            ? { paymentStatus: "paid" }
+            : {}),
         },
         {
           $set: {
@@ -234,6 +298,7 @@ router.patch(
 );
 
 // Get logged-in patient's appointments
+
 router.get(
   "/my-appointments",
   verifyToken,
@@ -242,28 +307,45 @@ router.get(
     try {
       const db = getDB();
 
-      const appointments = await db.collection("appointments")
-        .find({ patientEmail: req.user.email })
-        .sort({ createdAt: -1 })
-        .toArray();
+      const page = Math.max(1, parseInt(req.query.page) || 1);
+      const limit = Math.min(
+        50,
+        Math.max(1, parseInt(req.query.limit) || 10)
+      );
+
+      const skip = (page - 1) * limit;
+
+      const query = {
+        patientEmail: req.user.email,
+      };
+
+      const [appointments, totalAppointments] = await Promise.all([
+        db.collection("appointments")
+          .find(query)
+          .project({ paymentIntentId: 0 })
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .toArray(),
+
+        db.collection("appointments").countDocuments(query),
+      ]);
 
       res.send({
         success: true,
         appointments,
+        pagination: {
+          currentPage: page,
+          totalPages: Math.ceil(totalAppointments / limit),
+          totalAppointments,
+          limit,
+        },
       });
     } catch (error) {
-  if (error.code === 11000) {
-    return res.status(409).send({
-      success: false,
-      message: "This appointment slot is already booked",
-    });
-  }
-
-  next(error);
-}
+      next(error);
+    }
   }
 );
-
 
 
 // Cancel own appointment (Patient only)
@@ -502,6 +584,53 @@ router.post(
       res.send({
         success: true,
         message: "Payment verified successfully",
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// Admin: Get All Appointments
+router.get(
+  "/admin/all",
+  verifyToken,
+  verifyRole("admin"),
+  async (req, res, next) => {
+    try {
+      const db = getDB();
+
+      const page = Math.max(1, parseInt(req.query.page) || 1);
+      const limit = Math.min(
+        50,
+        Math.max(1, parseInt(req.query.limit) || 10)
+      );
+
+      const skip = (page - 1) * limit;
+
+      const query = {};
+
+      const [appointments, totalAppointments] = await Promise.all([
+        db.collection("appointments")
+          .find(query)
+          .project({ paymentIntentId: 0 })
+          .sort({ createdAt: -1 })
+          .skip(skip)
+          .limit(limit)
+          .toArray(),
+
+        db.collection("appointments").countDocuments(query),
+      ]);
+
+      res.send({
+        success: true,
+        appointments,
+        pagination: {
+          currentPage: page,
+          totalPages: Math.ceil(totalAppointments / limit),
+          totalAppointments,
+          limit,
+        },
       });
     } catch (error) {
       next(error);
