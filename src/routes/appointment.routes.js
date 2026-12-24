@@ -1,3 +1,4 @@
+
 const stripe = require("../config/stripe");
 const express = require("express");
 const { ObjectId } = require("mongodb");
@@ -7,7 +8,10 @@ const verifyRole = require("../middlewares/verifyRole");
 
 const router = express.Router();
 
+// ============================================
 // Book an appointment (Patient only)
+// ============================================
+
 router.post(
   "/",
   verifyToken,
@@ -30,23 +34,22 @@ router.post(
         });
       }
 
-     const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+      const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+      const selectedDate = new Date(`${appointmentDate}T00:00:00Z`);
 
-const selectedDate = new Date(`${appointmentDate}T00:00:00Z`);
+      const todayInDhaka = new Intl.DateTimeFormat("en-CA", {
+        timeZone: "Asia/Dhaka",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
 
-const todayInDhaka = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Dhaka",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-}).format(new Date());
-
-if (
-  !datePattern.test(appointmentDate) ||
-  Number.isNaN(selectedDate.getTime()) ||
-  selectedDate.toISOString().slice(0, 10) !== appointmentDate ||
-  appointmentDate <= todayInDhaka
-) {
+      if (
+        !datePattern.test(appointmentDate) ||
+        Number.isNaN(selectedDate.getTime()) ||
+        selectedDate.toISOString().slice(0, 10) !== appointmentDate ||
+        appointmentDate <= todayInDhaka
+      ) {
         return res.status(400).send({
           success: false,
           message: "Please select a valid future date",
@@ -74,6 +77,62 @@ if (
         });
       }
 
+      const schedule = await db.collection("doctorSchedules").findOne({
+        doctorId: doctor._id,
+      });
+
+      if (!schedule || !Array.isArray(schedule.days)) {
+        return res.status(400).send({
+          success: false,
+          message: "Doctor has not configured an appointment schedule",
+        });
+      }
+
+      const weekday = new Intl.DateTimeFormat("en-US", {
+        weekday: "long",
+        timeZone: "UTC",
+      }).format(selectedDate);
+
+      const selectedDay = schedule.days.find(
+        (item) => item.day === weekday
+      );
+
+      if (!selectedDay) {
+        return res.status(400).send({
+          success: false,
+          message: "Doctor is not available on this day",
+        });
+      }
+
+      const [startHour, startMinute] = selectedDay.startTime
+        .split(":")
+        .map(Number);
+
+      const [endHour, endMinute] = selectedDay.endTime
+        .split(":")
+        .map(Number);
+
+      const [appointmentHour, appointmentMinute] = appointmentTime
+        .split(":")
+        .map(Number);
+
+      const scheduleStart = startHour * 60 + startMinute;
+      const scheduleEnd = endHour * 60 + endMinute;
+      const appointmentStart = appointmentHour * 60 + appointmentMinute;
+      const appointmentEnd = appointmentStart + 60;
+
+      if (
+        appointmentStart < scheduleStart ||
+        appointmentEnd > scheduleEnd ||
+        (appointmentStart - scheduleStart) % 60 !== 0
+      ) {
+        return res.status(400).send({
+          success: false,
+          message:
+            "Selected time is outside the doctor's available schedule",
+        });
+      }
+
       const appointment = {
         patientEmail: req.user.email,
         doctorId: doctor._id,
@@ -87,7 +146,6 @@ if (
         updatedAt: new Date(),
       };
 
-      // Prevent double booking
       const result = await db.collection("appointments").updateOne(
         {
           doctorId: doctor._id,
@@ -107,7 +165,7 @@ if (
         });
       }
 
-      res.status(201).send({
+      return res.status(201).send({
         success: true,
         message: "Appointment booked successfully",
         appointmentId: result.upsertedId,
@@ -118,9 +176,11 @@ if (
   }
 );
 
+// ============================================
+// Doctor: Get Own Appointments
+// Search, Filter and Pagination
+// ============================================
 
-// Get appointments for logged-in doctor
-// Doctor: Get Own Appointments with Search, Filter and Pagination
 router.get(
   "/doctor-appointments",
   verifyToken,
@@ -153,7 +213,6 @@ router.get(
         doctorId: doctor._id,
       };
 
-      // Filter by appointment status
       if (req.query.status) {
         const allowedStatuses = [
           "pending",
@@ -172,7 +231,6 @@ router.get(
         query.status = req.query.status;
       }
 
-      // Filter by appointment date
       if (req.query.date) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(req.query.date)) {
           return res.status(400).send({
@@ -184,10 +242,14 @@ router.get(
         query.appointmentDate = req.query.date;
       }
 
-      // Search by patient email
       if (req.query.search) {
+        const search = req.query.search.trim().replace(
+          /[.*+?^${}()|[\]\\]/g,
+          "\\$&"
+        );
+
         query.patientEmail = {
-          $regex: req.query.search.trim(),
+          $regex: search,
           $options: "i",
         };
       }
@@ -204,7 +266,7 @@ router.get(
         db.collection("appointments").countDocuments(query),
       ]);
 
-      res.send({
+      return res.send({
         success: true,
         appointments,
         pagination: {
@@ -220,7 +282,10 @@ router.get(
   }
 );
 
-// Update appointment status (Doctor only)
+// ============================================
+// Doctor: Update Appointment Status
+// ============================================
+
 router.patch(
   "/:id/status",
   verifyToken,
@@ -244,7 +309,6 @@ router.patch(
         });
       }
 
-      // Determine the expected current status
       const currentStatus =
         status === "completed" ? "confirmed" : "pending";
 
@@ -262,7 +326,6 @@ router.patch(
         });
       }
 
-      // Doctor can update only their own appointments
       const result = await db.collection("appointments").updateOne(
         {
           _id: new ObjectId(id),
@@ -287,7 +350,7 @@ router.patch(
         });
       }
 
-      res.send({
+      return res.send({
         success: true,
         message: "Appointment status updated successfully",
       });
@@ -297,7 +360,9 @@ router.patch(
   }
 );
 
-// Get logged-in patient's appointments
+// ============================================
+// Patient: Get Own Appointments
+// ============================================
 
 router.get(
   "/my-appointments",
@@ -331,7 +396,7 @@ router.get(
         db.collection("appointments").countDocuments(query),
       ]);
 
-      res.send({
+      return res.send({
         success: true,
         appointments,
         pagination: {
@@ -347,8 +412,10 @@ router.get(
   }
 );
 
+// ============================================
+// Patient: Cancel Own Appointment
+// ============================================
 
-// Cancel own appointment (Patient only)
 router.patch(
   "/:id/cancel",
   verifyToken,
@@ -365,23 +432,6 @@ router.patch(
       }
 
       const db = getDB();
-
-      // Only confirmed appointments can be completed
-if (status === "completed") {
-  const appointment = await db.collection("appointments").findOne({
-    _id: new ObjectId(id),
-    doctorId: doctor._id,
-    status: "confirmed",
-    paymentStatus: "paid",
-  });
-
-  if (!appointment) {
-    return res.status(400).send({
-      success: false,
-      message: "Only confirmed and paid appointments can be completed",
-    });
-  }
-}
 
       const result = await db.collection("appointments").updateOne(
         {
@@ -405,7 +455,7 @@ if (status === "completed") {
         });
       }
 
-      res.send({
+      return res.send({
         success: true,
         message: "Appointment cancelled successfully",
       });
@@ -415,7 +465,10 @@ if (status === "completed") {
   }
 );
 
-// Create Stripe Payment Intent
+// ============================================
+// Stripe: Create Payment Intent
+// ============================================
+
 router.post(
   "/:id/create-payment-intent",
   verifyToken,
@@ -447,48 +500,138 @@ router.post(
         });
       }
 
-      // Reuse existing Payment Intent
+      const amount = Math.round(Number(appointment.fee) * 100);
+
+      if (!Number.isSafeInteger(amount) || amount <= 0) {
+        return res.status(400).send({
+          success: false,
+          message: "Invalid appointment fee",
+        });
+      }
+
+      let paymentIntent = null;
+
+      // Check existing PaymentIntent
       if (appointment.paymentIntentId) {
-        const existingIntent = await stripe.paymentIntents.retrieve(
-          appointment.paymentIntentId
+        try {
+          const existingIntent = await stripe.paymentIntents.retrieve(
+            appointment.paymentIntentId
+          );
+
+          const validIntent =
+            existingIntent.metadata.appointmentId === id &&
+            existingIntent.metadata.patientEmail === req.user.email &&
+            existingIntent.currency === "bdt" &&
+            existingIntent.amount === amount;
+
+          if (!validIntent) {
+            return res.status(400).send({
+              success: false,
+              message: "Existing payment information is invalid",
+            });
+          }
+
+          if (existingIntent.status === "succeeded") {
+            await db.collection("appointments").updateOne(
+              {
+                _id: new ObjectId(id),
+                patientEmail: req.user.email,
+                paymentIntentId: existingIntent.id,
+                paymentStatus: "unpaid",
+              },
+              {
+                $set: {
+                  paymentStatus: "paid",
+                  paidAt: new Date(),
+                  updatedAt: new Date(),
+                },
+              }
+            );
+
+            return res.send({
+              success: true,
+              alreadyPaid: true,
+              message: "Payment verified successfully",
+            });
+          }
+
+          if (
+            [
+              "requires_payment_method",
+              "requires_confirmation",
+              "requires_action",
+            ].includes(existingIntent.status)
+          ) {
+            paymentIntent = existingIntent;
+          } else {
+            await db.collection("appointments").updateOne(
+              {
+                _id: new ObjectId(id),
+                patientEmail: req.user.email,
+                paymentIntentId: existingIntent.id,
+              },
+              {
+                $unset: {
+                  paymentIntentId: "",
+                },
+              }
+            );
+          }
+        } catch (error) {
+          if (error.code === "resource_missing") {
+            await db.collection("appointments").updateOne(
+              {
+                _id: new ObjectId(id),
+                patientEmail: req.user.email,
+                paymentIntentId: appointment.paymentIntentId,
+              },
+              {
+                $unset: {
+                  paymentIntentId: "",
+                },
+              }
+            );
+          } else {
+            throw error;
+          }
+        }
+      }
+
+      // Create new PaymentIntent
+      if (!paymentIntent) {
+        paymentIntent = await stripe.paymentIntents.create({
+          amount,
+          currency: "bdt",
+          metadata: {
+            appointmentId: id,
+            patientEmail: req.user.email,
+          },
+        });
+
+        const updateResult = await db.collection("appointments").updateOne(
+          {
+            _id: new ObjectId(id),
+            patientEmail: req.user.email,
+            status: "pending",
+            paymentStatus: "unpaid",
+          },
+          {
+            $set: {
+              paymentIntentId: paymentIntent.id,
+              updatedAt: new Date(),
+            },
+          }
         );
 
-        if (
-          ["requires_payment_method", "requires_confirmation", "requires_action"]
-            .includes(existingIntent.status)
-        ) {
-          return res.send({
-            success: true,
-            clientSecret: existingIntent.client_secret,
+        if (updateResult.matchedCount === 0) {
+          return res.status(409).send({
+            success: false,
+            message: "Appointment payment could not be initialized",
           });
         }
       }
 
-      const paymentIntent = await stripe.paymentIntents.create({
-        amount: Math.round(appointment.fee * 100),
-        currency: "bdt",
-        metadata: {
-          appointmentId: appointment._id.toString(),
-          patientEmail: req.user.email,
-        },
-      });
-
-      await db.collection("appointments").updateOne(
-        {
-          _id: new ObjectId(id),
-          patientEmail: req.user.email,
-          status: "pending",
-          paymentStatus: "unpaid",
-        },
-        {
-          $set: {
-            paymentIntentId: paymentIntent.id,
-            updatedAt: new Date(),
-          },
-        }
-      );
-
-      res.send({
+      return res.send({
         success: true,
         clientSecret: paymentIntent.client_secret,
       });
@@ -497,7 +640,11 @@ router.post(
     }
   }
 );
-// Verify Stripe Payment
+
+// ============================================
+// Stripe: Verify Payment
+// ============================================
+
 router.post(
   "/:id/verify-payment",
   verifyToken,
@@ -529,29 +676,34 @@ router.post(
       }
 
       if (appointment.paymentStatus === "paid") {
-        return res.status(409).send({
-          success: false,
+        return res.send({
+          success: true,
           message: "Appointment is already paid",
         });
       }
 
-      if (appointment.paymentIntentId !== paymentIntentId) {
-  return res.status(400).send({
-    success: false,
-    message: "Payment Intent does not match this appointment",
-  });
-}
+      if (
+        appointment.status !== "pending" ||
+        appointment.paymentIntentId !== paymentIntentId
+      ) {
+        return res.status(400).send({
+          success: false,
+          message: "Payment Intent does not match this appointment",
+        });
+      }
 
       const paymentIntent = await stripe.paymentIntents.retrieve(
         paymentIntentId
       );
+
+      const expectedAmount = Math.round(Number(appointment.fee) * 100);
 
       if (
         paymentIntent.status !== "succeeded" ||
         paymentIntent.metadata.appointmentId !== id ||
         paymentIntent.metadata.patientEmail !== req.user.email ||
         paymentIntent.currency !== "bdt" ||
-        paymentIntent.amount !== Math.round(appointment.fee * 100)
+        paymentIntent.amount !== expectedAmount
       ) {
         return res.status(400).send({
           success: false,
@@ -563,12 +715,14 @@ router.post(
         {
           _id: new ObjectId(id),
           patientEmail: req.user.email,
+          paymentIntentId,
           status: "pending",
           paymentStatus: "unpaid",
         },
         {
           $set: {
             paymentStatus: "paid",
+            paidAt: new Date(),
             updatedAt: new Date(),
           },
         }
@@ -581,7 +735,7 @@ router.post(
         });
       }
 
-      res.send({
+      return res.send({
         success: true,
         message: "Payment verified successfully",
       });
@@ -591,7 +745,10 @@ router.post(
   }
 );
 
+// ============================================
 // Admin: Get All Appointments
+// ============================================
+
 router.get(
   "/admin/all",
   verifyToken,
@@ -622,7 +779,7 @@ router.get(
         db.collection("appointments").countDocuments(query),
       ]);
 
-      res.send({
+      return res.send({
         success: true,
         appointments,
         pagination: {
@@ -637,5 +794,53 @@ router.get(
     }
   }
 );
+
+
+// ============================================
+// Patient: Delete Own Pending Unpaid Appointment
+// ============================================
+
+router.delete(
+  "/:id",
+  verifyToken,
+  verifyRole("patient"),
+  async (req, res, next) => {
+    try {
+      const { id } = req.params;
+
+      if (!ObjectId.isValid(id)) {
+        return res.status(400).send({
+          success: false,
+          message: "Invalid Appointment ID",
+        });
+      }
+
+      const db = getDB();
+
+      const result = await db.collection("appointments").deleteOne({
+        _id: new ObjectId(id),
+        patientEmail: req.user.email,
+        status: "pending",
+        paymentStatus: "unpaid",
+      });
+
+      if (result.deletedCount === 0) {
+        return res.status(404).send({
+          success: false,
+          message:
+            "Appointment not found or cannot be deleted",
+        });
+      }
+
+      return res.send({
+        success: true,
+        message: "Appointment deleted successfully",
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 
 module.exports = router;

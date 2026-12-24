@@ -3,6 +3,7 @@ const express = require("express");
 const bcrypt = require("bcrypt");
 const { getDB } = require("../config/db");
 const jwt = require("jsonwebtoken");
+const verifyToken = require("../middlewares/verifyToken");
 
 const router = express.Router();
 const { OAuth2Client } = require("google-auth-library");
@@ -73,7 +74,7 @@ router.post("/register", async (req, res, next) => {
   }
 });
 
-module.exports = router;
+
 
 
 
@@ -254,7 +255,44 @@ router.post("/google", async (req, res, next) => {
   }
 });
 
+// Get Current Logged-in User
+router.get("/me", verifyToken, async (req, res, next) => {
+  try {
+    const db = getDB();
 
+    const user = await db.collection("users").findOne(
+      { email: req.user.email },
+      {
+        projection: {
+          password: 0,
+        },
+      }
+    );
+
+    if (!user) {
+      return res.status(404).send({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    res.send({
+      success: true,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        status: user.status,
+        createdAt: user.createdAt,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+module.exports = router;
 
 module.exports = router;
 
